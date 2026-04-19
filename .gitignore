@@ -10,10 +10,10 @@ wheels/
 .venv
 
 # Data files
-./data/
-./input/
+data/
+input/
 
 # Mlflow
 mlflow.db
-./mlruns/
-./mlartifacts
+mlruns/
+mlartifacts
