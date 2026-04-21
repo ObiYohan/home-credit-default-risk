@@ -1,12 +1,8 @@
 import mlflow
 import mlflow.sklearn
-from numpy import ndarray
-import pandas as pd
 from mlflow_config import setup_mlflow
-from sklearn.model_selection import StratifiedKFold
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
 import matplotlib.pyplot as plt
+from sklearn.metrics import ConfusionMatrixDisplay
 
 # Configuration MLflow
 setup_mlflow()
@@ -15,17 +11,21 @@ def call_mlflow_start_run(app_train,
                           app_test, 
                           scores_dict,  
                           logisticReg_model,
-                          confusion_matrix=ndarray):
+                          cm,
+                          description="My model run"
+                        #   tags=["Source code","v1.0"]
+                          ):
     
     """
-    Log model and metrics to MLflow.
-    
+    Log model and metrics to MLflow.    
     Args:
         app_train: Training dataframe
         app_test: Testing dataframe
-        scores_dict: Dictionary of cross-validation scores
+        scores_dict: Dictionary of cross-validation scores, confusion matrix and cost_metric score
         model: Trained model
         cm: Confusion matrix
+        description: Description of the run
+        tags: Tags for the run
     """
     
     train_labels = app_train['TARGET']
@@ -39,17 +39,12 @@ def call_mlflow_start_run(app_train,
     # Feature names
     features = list(train.columns)
 
-    with mlflow.start_run(run_name="LogisticRegression_test") as run:
+    with mlflow.start_run(run_name="LogisticRegression_test", 
+                          description=description,
+                        #   tags=[tags]
+                          ) as run:
             
             mlflow.log_param("features", features)
-
-            # Decompose confusion matrix
-            tn, fp, fn, tp = confusion_matrix.ravel()
-            mlflow.log_metric("true_negatives", tn)
-            mlflow.log_metric("false_positives", fp)
-            mlflow.log_metric("false_negatives", fn)
-            mlflow.log_metric("true_positives", tp)
-
 
             for metric, value in scores_dict.items():
                 mlflow.log_metric(metric, value)
@@ -57,6 +52,15 @@ def call_mlflow_start_run(app_train,
             mlflow.sklearn.log_model(logisticReg_model, "logistic_regression_model")
 
             mlflow.sklearn.autolog()
+            
+            # Create and log confusion matrix
+            disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=[0, 1])
+            disp.plot(cmap='Blues')
+            plt.title('Confusion Matrix - Logistic Regression')
+            
+            # Log the figure directly without saving to disk
+            mlflow.log_figure(disp.figure_, "confusion_matrix.png")
+            plt.close()
 
             # Log le dataset d'entraînement
             train_dataset = mlflow.data.from_pandas(
