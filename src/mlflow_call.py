@@ -42,7 +42,6 @@ def call_mlflow_start_run(app_train,
         train = app_train.copy()
         
     # Feature names
-    # TODO : log_param is limited to 6000 characters. Not to implement separation process.
     features = list(train.columns)
     
     # Auto-generate run name from model type if not provided
@@ -54,7 +53,9 @@ def call_mlflow_start_run(app_train,
             
             # Log model type
             mlflow.log_param("model_type", type(model).__name__)
-            mlflow.log_param("features", features)
+
+            # Log features in batches instead of all at once
+            log_features_in_batches(features, batch_size=100)
             
             # Log model hyperparameters
             if model_params is None:
@@ -71,10 +72,25 @@ def call_mlflow_start_run(app_train,
             for metric, value in scores_dict.items():
                 mlflow.log_metric(metric, value)
 
-            # Log the model
-            mlflow.sklearn.log_model(model, name=model_name)
-
-            # mlflow.sklearn.autolog()
+            # Determine serialization format based on model type
+            model_type_name = type(model).__name__
+            
+            # Use pickle for XGBoost and LightGBM (they have their own safe serialization)
+            # Use skops for pure scikit-learn models
+            if 'XGB' in model_type_name or 'LGBM' in model_type_name or 'LightGBM' in model_type_name:
+                # XGBoost and LightGBM have their own safe serialization methods
+                mlflow.sklearn.log_model(
+                    model, 
+                    name=model_name,
+                    serialization_format="pickle"
+                )
+            else:
+                # Pure scikit-learn models: use skops
+                mlflow.sklearn.log_model(
+                    model, 
+                    name=model_name,
+                    serialization_format="skops"
+                )
             
             # Create and log confusion matrix
             disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=[0, 1])
@@ -100,3 +116,26 @@ def call_mlflow_start_run(app_train,
             mlflow.log_input(test_dataset, context="testing")
             
             return run.info.run_id
+    
+def log_features_in_batches(features, batch_size=100):
+    """
+    Log features in batches to avoid MLflow's 6000 character limit.
+    
+    Args:
+        features: List of feature names
+        batch_size: Number of features per batch (default: 100)
+    """
+    total_features = len(features)
+    num_batches = (total_features + batch_size - 1) // batch_size
+    
+    # Log total number of features
+    mlflow.log_param("total_features", total_features)
+    mlflow.log_param("num_feature_batches", num_batches)
+    
+    # Log features in batches
+    for i in range(num_batches):
+        start_idx = i * batch_size
+        end_idx = min((i + 1) * batch_size, total_features)
+        batch_features = features[start_idx:end_idx]
+        
+        mlflow.log_param(f"features_batch_{i+1}", batch_features)
