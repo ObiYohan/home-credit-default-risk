@@ -43,79 +43,71 @@ def call_mlflow_start_run(app_train,
         
     # Feature names
     features = list(train.columns)
+      
+    # Log model type
+    mlflow.log_param("model_type", type(model).__name__)
+
+    # Log features in batches instead of all at once
+    log_features_in_batches(features, batch_size=100)
     
-    # Auto-generate run name from model type if not provided
-    if run_name is None:
-        run_name = f"{type(model).__name__}_run"
+    # Log model hyperparameters
+    if model_params is None:
+        model_params = model.get_params()
+    
+    for param_name, param_value in model_params.items():
+        # Convert non-serializable values to strings
+        if isinstance(param_value, (int, float, str, bool, type(None))):
+            mlflow.log_param(param_name, param_value)
+        else:
+            mlflow.log_param(param_name, str(param_value))
 
-    with mlflow.start_run(run_name=run_name, 
-                          description=description) as run:
-            
-            # Log model type
-            mlflow.log_param("model_type", type(model).__name__)
+    # Log cross-validation metrics
+    for metric, value in scores_dict.items():
+        mlflow.log_metric(metric, value)
 
-            # Log features in batches instead of all at once
-            log_features_in_batches(features, batch_size=100)
-            
-            # Log model hyperparameters
-            if model_params is None:
-                model_params = model.get_params()
-            
-            for param_name, param_value in model_params.items():
-                # Convert non-serializable values to strings
-                if isinstance(param_value, (int, float, str, bool, type(None))):
-                    mlflow.log_param(param_name, param_value)
-                else:
-                    mlflow.log_param(param_name, str(param_value))
+    # Determine serialization format based on model type
+    model_type_name = type(model).__name__
+    
+    # Use pickle for XGBoost and LightGBM (they have their own safe serialization)
+    # Use skops for pure scikit-learn models
+    if 'XGB' in model_type_name or 'LGBM' in model_type_name or 'LightGBM' in model_type_name:
+        # XGBoost and LightGBM have their own safe serialization methods
+        mlflow.sklearn.log_model(
+            model, 
+            name=model_name,
+            serialization_format="pickle"
+        )
+    else:
+        # Pure scikit-learn models: use skops
+        mlflow.sklearn.log_model(
+            model, 
+            name=model_name,
+            serialization_format="skops",
+            skops_trusted_types=["sklearn.neural_network._stochastic_optimizers.AdamOptimizer"]
+        )
+    
+    # Create and log confusion matrix
+    disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=[0, 1])
+    disp.plot(cmap='Blues')
+    plt.title(f'Confusion Matrix - {type(model).__name__}')
+    
+    mlflow.log_figure(disp.figure_, "confusion_matrix.png")
+    plt.close()
 
-            # Log cross-validation metrics
-            for metric, value in scores_dict.items():
-                mlflow.log_metric(metric, value)
-
-            # Determine serialization format based on model type
-            model_type_name = type(model).__name__
-            
-            # Use pickle for XGBoost and LightGBM (they have their own safe serialization)
-            # Use skops for pure scikit-learn models
-            if 'XGB' in model_type_name or 'LGBM' in model_type_name or 'LightGBM' in model_type_name:
-                # XGBoost and LightGBM have their own safe serialization methods
-                mlflow.sklearn.log_model(
-                    model, 
-                    name=model_name,
-                    serialization_format="pickle"
-                )
-            else:
-                # Pure scikit-learn models: use skops
-                mlflow.sklearn.log_model(
-                    model, 
-                    name=model_name,
-                    serialization_format="skops"
-                )
-            
-            # Create and log confusion matrix
-            disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=[0, 1])
-            disp.plot(cmap='Blues')
-            plt.title(f'Confusion Matrix - {type(model).__name__}')
-            
-            mlflow.log_figure(disp.figure_, "confusion_matrix.png")
-            plt.close()
-
-            # Log datasets
-            train_dataset = mlflow.data.from_pandas(
-                app_train,
-                source="application_train_processed.csv",
-                name="training_data"
-            )
-            mlflow.log_input(train_dataset, context="training")
-            
-            test_dataset = mlflow.data.from_pandas(
-                app_test,
-                source="application_test_processed.csv", 
-                name="test_data"
-            )
-            mlflow.log_input(test_dataset, context="testing")
-            
-            return run.info.run_id
+    # Log datasets
+    train_dataset = mlflow.data.from_pandas(
+        app_train,
+        source="application_train_processed.csv",
+        name="training_data"
+    )
+    mlflow.log_input(train_dataset, context="training")
+    
+    test_dataset = mlflow.data.from_pandas(
+        app_test,
+        source="application_test_processed.csv", 
+        name="test_data"
+    )
+    mlflow.log_input(test_dataset, context="testing")
     
 def log_features_in_batches(features, batch_size=100):
     """
