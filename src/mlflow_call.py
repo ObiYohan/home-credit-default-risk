@@ -8,7 +8,6 @@ from sklearn.metrics import ConfusionMatrixDisplay
 setup_mlflow()
 
 def call_mlflow_start_run(app_train, 
-                          app_test, 
                           scores_dict,  
                           model,
                           cm,
@@ -23,7 +22,6 @@ def call_mlflow_start_run(app_train,
     
     Args:
         app_train: Training dataframe
-        app_test: Testing dataframe
         scores_dict: Dictionary of cross-validation scores
         model: Trained model (any scikit-learn compatible classifier)
         cm: Confusion matrix
@@ -33,6 +31,8 @@ def call_mlflow_start_run(app_train,
         model_params: Optional dict of model parameters to log
     """
     
+    # TODO : replace description with actual description
+
     train_labels = app_train['TARGET']
 
     # Drop the target from the training data
@@ -101,14 +101,7 @@ def call_mlflow_start_run(app_train,
         name="training_data"
     )
     mlflow.log_input(train_dataset, context="training")
-    
-    test_dataset = mlflow.data.from_pandas(
-        app_test,
-        source="application_test_processed.csv", 
-        name="test_data"
-    )
-    mlflow.log_input(test_dataset, context="testing")
-    
+        
 def log_features_in_batches(features, batch_size=100):
     """
     Log features in batches to avoid MLflow's 6000 character limit.
