@@ -1,8 +1,13 @@
-from matplotlib import pyplot as plt
 import numpy as np
+from sklearn.metrics import (
+    precision_score,
+    recall_score,
+    f1_score,
+    roc_auc_score,
+    confusion_matrix,
+    accuracy_score
+)
 from sklearn.model_selection import cross_validate
-from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
-from sklearn.metrics import roc_auc_score, confusion_matrix
 
 
 
@@ -68,11 +73,16 @@ def evaluate_and_update_scores(
     model_name="Classification Model",
     cost_fn=10,
     cost_fp=1,
-    display_plot=True,
-    cv_scores_dict=None
+    cv_scores_dict=None,
+    optimize_threshold=False,
+    custom_threshold=None
 ):
     """
-    Crée et retourne un nouveau dictionnaire de scores.
+    Évalue le modèle et retourne les scores.
+    
+    Args:
+        custom_threshold: Seuil de décision personnalisé (si None, utilise 0.5 ou optimise)
+        optimize_threshold: Si True, optimise le seuil (ignoré si custom_threshold est fourni)
     
     Returns:
         tuple: (results_dict, predictions_dict)
@@ -80,9 +90,38 @@ def evaluate_and_update_scores(
     
     scores_dict = cv_scores_dict.copy() if cv_scores_dict else {}
     
-    # Generate predictions
-    y_pred = model.predict(X)
+    # Generate probability predictions
     y_pred_proba = model.predict_proba(X)[:, 1]
+    
+    # Déterminer le seuil à utiliser
+    if custom_threshold is not None:
+        # Utiliser le seuil fourni (priorité maximale)
+        threshold = custom_threshold
+        scores_dict['threshold_value'] = threshold  # Renommé pour clarté
+        scores_dict['threshold_source'] = 'custom'  # Reste en string dans le dict
+        scores_dict['is_custom_threshold'] = 1  # Indicateur numérique pour MLflow
+        y_pred = (y_pred_proba >= threshold).astype(int)
+        
+    elif optimize_threshold:
+        # Optimiser le seuil
+        optimization_results = find_optimal_threshold(
+            y, y_pred_proba, cost_fn, cost_fp
+        )
+        threshold = optimization_results['optimal_threshold']
+        y_pred = (y_pred_proba >= threshold).astype(int)
+        
+        scores_dict['threshold_value'] = threshold
+        scores_dict['threshold_source'] = 'optimized'
+        scores_dict['is_custom_threshold'] = 1
+        scores_dict['threshold_optimization_performed'] = 1
+        
+    else:
+        # Utiliser le seuil par défaut (0.5)
+        threshold = 0.5
+        y_pred = model.predict(X)
+        scores_dict['threshold_value'] = threshold
+        scores_dict['threshold_source'] = 'default'
+        scores_dict['is_custom_threshold'] = 0
     
     # Confusion matrix
     cm = confusion_matrix(y, y_pred)
@@ -95,29 +134,59 @@ def evaluate_and_update_scores(
         "false_negatives": int(fn),
         "true_positives": int(tp),
         "manual_auc_roc": roc_auc_score(y, y_pred_proba),
-        "business_cost": calculate_business_cost(y, y_pred, cost_fn, cost_fp),
-        "cost_fn_weight": cost_fn,
-        "cost_fp_weight": cost_fp
+        "accuracy": accuracy_score(y, y_pred),
+        "precision": precision_score(y, y_pred, zero_division=0),
+        "recall": recall_score(y, y_pred),
+        "f1": f1_score(y, y_pred, zero_division=0),
+        "business_cost": calculate_business_cost(y, y_pred, cost_fn, cost_fp)
     })
-    
-    # Display results
-    if display_plot:
-        disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=[0, 1])
-        disp.plot(cmap='Blues')
-        plt.title(f'Confusion Matrix - {model_name}')
-        plt.show()
-    
-    print(f"\n{'='*60}")
-    print(f"{model_name} - Métriques")
-    print(f"{'='*60}")
-    print(f"AUC-ROC: {scores_dict['manual_auc_roc']:.4f}")
-    print(f"Business Cost: {scores_dict['business_cost']:.4f}")
-    print(f"Confusion Matrix: TN={tn}, FP={fp}, FN={fn}, TP={tp}")
+
+    # for key, value in scores_dict.items():
+    #     print(f"{key}: {value} {type(value)}")
     
     predictions = {
         'y_pred': y_pred,
         'y_pred_proba': y_pred_proba,
-        'confusion_matrix': cm
+        'confusion_matrix': cm,
+        'threshold': threshold
     }
     
     return scores_dict, predictions
+
+
+def find_optimal_threshold(y_true, y_pred_proba, cost_fn=10, cost_fp=1, thresholds=None):
+    """
+    Trouve le seuil optimal qui minimise le coût métier.
+    
+    Args:
+        y_true: Vraies étiquettes
+        y_pred_proba: Probabilités prédites pour la classe positive
+        cost_fn: Coût relatif d'un faux négatif
+        cost_fp: Coût relatif d'un faux positif
+        thresholds: Liste de seuils à tester (si None, teste de 0.01 à 0.99)
+    
+    Returns:
+        dict avec le seuil optimal et les métriques associées
+    """
+    if thresholds is None:
+        thresholds = np.arange(0.01, 1.0, 0.01)
+    
+    costs = []
+    best_threshold = 0.5
+    best_cost = float('inf')
+    
+    for threshold in thresholds:
+        y_pred = (y_pred_proba >= threshold).astype(int)
+        cost = calculate_business_cost(y_true, y_pred, cost_fn, cost_fp)
+        costs.append(cost)
+        
+        if cost < best_cost:
+            best_cost = cost
+            best_threshold = threshold
+    
+    return {
+        'optimal_threshold': best_threshold,
+        'optimal_cost': best_cost,
+        'all_thresholds': thresholds,
+        'all_costs': costs
+    }

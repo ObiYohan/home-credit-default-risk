@@ -3,6 +3,7 @@ import mlflow.sklearn
 from mlflow_config import setup_mlflow
 import matplotlib.pyplot as plt
 from sklearn.metrics import ConfusionMatrixDisplay
+import numpy as np
 
 # Configuration MLflow
 setup_mlflow()
@@ -30,8 +31,38 @@ def call_mlflow_start_run(app_train,
         description: Description of the run
         model_params: Optional dict of model parameters to log
     """
+
+    # Séparer les métriques numériques des métadonnées textuelles
+    numeric_metrics = {}
+    text_params = {}
     
-    # TODO : replace description with actual description
+    for key, value in scores_dict.items():
+        if isinstance(value, (int, float, np.integer, np.floating)):
+            numeric_metrics[key] = float(value)
+        elif isinstance(value, str):
+            text_params[key] = value
+        # Ignorer les autres types (listes, dicts, etc.)
+    
+    # Logger les métriques numériques
+    mlflow.log_metrics(numeric_metrics)
+    
+    # Logger les paramètres textuels
+    if text_params:
+        mlflow.log_params(text_params)
+    
+    # Logger les paramètres du modèle si fournis
+    if model_params:
+        mlflow.log_params(model_params)
+    
+    # # Change run name if not provided
+    # if run_name is None:
+    #     mlflow.set_tag("mlflow.runName", run_name)
+
+    # # Change description if not provided
+    # if description is None:
+    #     mlflow.set_tag("mlflow.runDescription", description)
+    #     mlflow.set_tag("mlflow.note.content", description)
+
 
     train_labels = app_train['TARGET']
 
@@ -60,10 +91,6 @@ def call_mlflow_start_run(app_train,
             mlflow.log_param(param_name, param_value)
         else:
             mlflow.log_param(param_name, str(param_value))
-
-    # Log cross-validation metrics
-    for metric, value in scores_dict.items():
-        mlflow.log_metric(metric, value)
 
     # Determine serialization format based on model type
     model_type_name = type(model).__name__
