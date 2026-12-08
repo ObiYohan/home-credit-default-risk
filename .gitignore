@@ -17,3 +17,9 @@ input/
 mlflow.db
 mlruns/
 mlartifacts
+
+# Local MLflow backups
+*.db
+
+# Generated outputs (predictions, feature importances)
+src/*.csv
